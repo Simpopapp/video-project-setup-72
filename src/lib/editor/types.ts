@@ -17,6 +17,15 @@ export type TextAnimation = "none" | "typewriter" | "pop" | "karaoke" | "neon" |
 export type TextAlign = "left" | "center" | "right";
 export type PreviewQuality = "auto" | "alta" | "baixa";
 export type Plan = "free" | "premium";
+export type VolumeCurve = "linear" | "ease-in" | "ease-out" | "hold";
+
+/** Ponto de volume dentro do clipe: `time` é o deslocamento a partir do início. */
+export interface VolumeKey {
+  id: string;
+  time: number;
+  value: number;
+  curve: VolumeCurve;
+}
 
 export interface FilterSettings {
   preset: string;
@@ -92,6 +101,10 @@ export interface Clip {
   hidden: boolean;
   /** Silencia só este clipe, independente da trilha. */
   muted: boolean;
+  /** Curva de volume: quando tem pontos, o ganho vem da interpolação deles. */
+  volumeKeys: VolumeKey[];
+  /** Duração da mídia original em segundos (0 quando desconhecida). */
+  mediaDuration: number;
 }
 
 export interface Track {
@@ -116,6 +129,8 @@ export interface Project {
   plan: Plan;
   /** Instante usado como capa do projeto (exportação de capa). */
   coverTime?: number;
+  /** Pontos marcados na régua: usados pela divisão "pontos marcados". */
+  markers: number[];
 }
 
 export interface MediaAsset {

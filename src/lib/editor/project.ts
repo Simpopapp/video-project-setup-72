@@ -1,3 +1,4 @@
+import { sortVolumeKeys } from "./audio";
 import { DEFAULT_FILTER, DEFAULT_SHAPE, DEFAULT_TEXT, isPremiumFilter, shapeById } from "./presets";
 import { clamp, uid } from "./time";
 import type {
@@ -16,6 +17,8 @@ import type {
   TrackKind,
   Transform,
   TransitionKind,
+  VolumeCurve,
+  VolumeKey,
 } from "./types";
 
 export const MIN_CLIP = 0.12;
@@ -44,6 +47,7 @@ export interface ClipInit {
   blend?: BlendMode;
   inPoint?: number;
   premium?: boolean;
+  mediaDuration?: number;
 }
 
 export function createClip(init: ClipInit): Clip {
@@ -75,6 +79,8 @@ export function createClip(init: ClipInit): Clip {
     locked: false,
     hidden: false,
     muted: false,
+    volumeKeys: [],
+    mediaDuration: init.mediaDuration ?? 0,
   };
 }
 
@@ -94,6 +100,7 @@ export function createProject(name = "Novo projeto", aspect: AspectRatio = "9:16
     ],
     previewQuality: "auto",
     plan: "free",
+    markers: [],
   };
 }
 
@@ -262,7 +269,11 @@ export function trimClip(
       inPoint: Math.max(0, clip.inPoint + delta * clip.speed),
     });
   }
-  const nextEnd = Math.max(clip.start + MIN_CLIP, time);
+  const nextEnd = clamp(
+    time,
+    clip.start + MIN_CLIP,
+    Math.max(clip.start + MIN_CLIP, mediaEnd(clip)),
+  );
   return updateClip(project, clipId, { duration: nextEnd - clip.start });
 }
 
@@ -509,13 +520,22 @@ export function premiumItems(project: Project): string[] {
   return [...labels];
 }
 
-/** Normaliza projetos salvos antes da existência de travas/ocultação/silêncio por clipe. */
+/**
+ * Normaliza projetos salvos antes das travas por clipe, dos pontos de volume
+ * e da duração de mídia. Idempotente: devolve o mesmo objeto quando nada falta.
+ */
 export function ensureClipFlags(project: Project): Project {
   let changed = false;
   const tracks = project.tracks.map((track) => {
     let trackChanged = false;
     const clips = track.clips.map((clip) => {
-      if (clip.locked !== undefined && clip.hidden !== undefined && clip.muted !== undefined) {
+      if (
+        clip.locked !== undefined &&
+        clip.hidden !== undefined &&
+        clip.muted !== undefined &&
+        clip.volumeKeys !== undefined &&
+        clip.mediaDuration !== undefined
+      ) {
         return clip;
       }
       changed = true;
@@ -525,6 +545,8 @@ export function ensureClipFlags(project: Project): Project {
         locked: clip.locked ?? false,
         hidden: clip.hidden ?? false,
         muted: clip.muted ?? false,
+        volumeKeys: clip.volumeKeys ?? [],
+        mediaDuration: clip.mediaDuration ?? 0,
       };
     });
     return trackChanged ? { ...track, clips } : track;
@@ -534,8 +556,9 @@ export function ensureClipFlags(project: Project): Project {
 
 export function ensureTracks(project: Project): Project {
   const base = ensureClipFlags(project);
-  if (base.tracks.some((track) => track.kind === "video")) return base;
-  return { ...base, tracks: [createTrack("video", "Principal"), ...base.tracks] };
+  const withMarkers: Project = Array.isArray(base.markers) ? base : { ...base, markers: [] };
+  if (withMarkers.tracks.some((track) => track.kind === "video")) return withMarkers;
+  return { ...withMarkers, tracks: [createTrack("video", "Principal"), ...withMarkers.tracks] };
 }
 
 export const SPEED_MIN = 0.1;
@@ -724,4 +747,184 @@ export function nextCutTime(project: Project, time: number, direction: 1 | -1): 
   }
   const before = points.filter((point) => point < time - epsilon);
   return before[before.length - 1] ?? 0;
+}
+
+/** Ordem do array de trilhas é a ordem das camadas: subir desenha por cima. */
+export function moveTrack(project: Project, trackId: string, direction: -1 | 1): Project {
+  const index = project.tracks.findIndex((track) => track.id === trackId);
+  if (index < 0) return project;
+  const target = index + direction;
+  if (target < 0 || target >= project.tracks.length) return project;
+  const tracks = [...project.tracks];
+  const [moved] = tracks.splice(index, 1);
+  if (!moved) return project;
+  tracks.splice(target, 0, moved);
+  return touch({ ...project, tracks });
+}
+
+/** Fim máximo do clipe respeitando o trecho de mídia disponível. */
+function mediaEnd(clip: Clip): number {
+  if (!(clip.mediaDuration > 0)) return Number.POSITIVE_INFINITY;
+  const span = Math.max(MIN_CLIP, (clip.mediaDuration - clip.inPoint) / Math.max(0.1, clip.speed));
+  return clip.start + span;
+}
+
+/** Aparar uma borda até a cabeça de reprodução, no quadro mais próximo e dentro da mídia. */
+export function trimToPlayhead(
+  project: Project,
+  clipId: string,
+  edge: "start" | "end",
+  time: number,
+  fps = 30,
+): Project {
+  const found = findClip(project, clipId);
+  if (!found || found.clip.locked) return project;
+  const clip = found.clip;
+  const frame = 1 / Math.max(1, fps);
+  const snapped = Math.round(Math.max(0, time) / frame) * frame;
+  if (edge === "start") {
+    const earliest = Math.max(0, clip.start - clip.inPoint / Math.max(0.1, clip.speed));
+    const latest = clip.start + clip.duration - MIN_CLIP;
+    const nextStart = clamp(snapped, earliest, latest);
+    if (Math.abs(nextStart - clip.start) < 1e-4) return project;
+    return trimClip(project, clipId, "start", nextStart);
+  }
+  const latest = Math.max(clip.start + MIN_CLIP, mediaEnd(clip));
+  const nextEnd = clamp(snapped, clip.start + MIN_CLIP, latest);
+  if (Math.abs(nextEnd - (clip.start + clip.duration)) < 1e-4) return project;
+  return trimClip(project, clipId, "end", nextEnd);
+}
+
+/** Passo de precisão de um quadro numa das bordas do clipe. */
+export function nudgeTrim(
+  project: Project,
+  clipId: string,
+  edge: "start" | "end",
+  frames: number,
+  fps = 30,
+): Project {
+  const found = findClip(project, clipId);
+  if (!found) return project;
+  const clip = found.clip;
+  const delta = frames / Math.max(1, fps);
+  const reference = edge === "start" ? clip.start : clip.start + clip.duration;
+  return trimToPlayhead(project, clipId, edge, reference + delta, fps);
+}
+
+export function addMarker(project: Project, time: number): Project {
+  const at = Math.max(0, Math.round(time * 100) / 100);
+  if (project.markers.some((marker) => Math.abs(marker - at) < 0.02)) return project;
+  return touch({ ...project, markers: [...project.markers, at].sort((a, b) => a - b) });
+}
+
+export function removeMarker(project: Project, time: number): Project {
+  const at = Math.max(0, Math.round(time * 100) / 100);
+  const marker = project.markers.find((item) => Math.abs(item - at) < 0.05);
+  if (marker === undefined) return project;
+  return touch({ ...project, markers: project.markers.filter((item) => item !== marker) });
+}
+
+/** Divide todos os clipes que cruzam os pontos marcados. */
+export function splitAtPoints(project: Project, points: number[]): Project {
+  const ordered = [...new Set(points.map((point) => Math.round(point * 1000) / 1000))].sort(
+    (a, b) => a - b,
+  );
+  let next = project;
+  for (const point of ordered) {
+    const crossing = allClips(next).filter(
+      (clip) => point > clip.start + MIN_CLIP && point < clip.start + clip.duration - MIN_CLIP,
+    );
+    for (const clip of crossing) {
+      next = splitClip(next, clip.id, point);
+    }
+  }
+  return next;
+}
+
+export type MoveMode = "overwrite" | "insert";
+
+/**
+ * Arrastar entre trilhas. `insert` empurra todos os clipes a partir do ponto
+ * (em todas as trilhas) para preservar a sincronia; `overwrite` mantém o
+ * comportamento de empurrar só o que colide na trilha de destino.
+ */
+export function moveClipToTrack(
+  project: Project,
+  clipId: string,
+  targetTrackId: string,
+  desiredStart: number,
+  mode: MoveMode = "overwrite",
+): Project {
+  const found = findClip(project, clipId);
+  if (!found || found.clip.locked) return project;
+  const target = project.tracks.find((track) => track.id === targetTrackId);
+  if (!target || target.locked) return project;
+  if (
+    target.kind !== found.track.kind &&
+    !(target.kind === "video" && found.clip.kind === "text")
+  ) {
+    return project;
+  }
+  const moving: Clip = { ...found.clip };
+  let start = Math.max(0, desiredStart);
+  const stripped = project.tracks.map((track) => ({
+    ...track,
+    clips: track.clips.filter((clip) => clip.id !== clipId),
+  }));
+  if (mode === "insert") {
+    // Soltar no meio de um clipe do destino insere depois dele, sem sobrepor.
+    const covering = stripped
+      .find((track) => track.id === target.id)
+      ?.clips.find(
+        (clip) => clip.start < start - 1e-3 && clip.start + clip.duration > start + 1e-3,
+      );
+    if (covering) start = covering.start + covering.duration;
+    const shift = moving.duration;
+    moving.start = start;
+    return touch({
+      ...project,
+      tracks: stripped.map((track) => {
+        const shifted = track.clips.map((clip) =>
+          clip.start >= start - 1e-3 ? { ...clip, start: clip.start + shift } : clip,
+        );
+        return track.id === target.id
+          ? { ...track, clips: sortClips([...shifted, moving]) }
+          : { ...track, clips: shifted };
+      }),
+    });
+  }
+  const targetClips = stripped.find((track) => track.id === target.id)?.clips ?? [];
+  moving.start = resolveCollision(targetClips, moving, start);
+  return touch({
+    ...project,
+    tracks: stripped.map((track) =>
+      track.id === target.id ? { ...track, clips: sortClips([...track.clips, moving]) } : track,
+    ),
+  });
+}
+
+/** Cria (ou substitui) um ponto de volume dentro do clipe. */
+export function setVolumeKey(
+  project: Project,
+  clipId: string,
+  atClipTime: number,
+  value: number,
+  curve: VolumeCurve = "linear",
+): Project {
+  const found = findClip(project, clipId);
+  if (!found || found.clip.locked) return project;
+  const clip = found.clip;
+  const time = clamp(Math.round(atClipTime * 100) / 100, 0, clip.duration);
+  const key: VolumeKey = { id: uid("vol"), time, value: clamp(value, 0, 1), curve };
+  const kept = sortVolumeKeys(clip.volumeKeys ?? []).filter(
+    (item) => Math.abs(item.time - time) > 0.02,
+  );
+  return updateClip(project, clipId, { volumeKeys: sortVolumeKeys([...kept, key]) });
+}
+
+export function removeVolumeKey(project: Project, clipId: string, keyId: string): Project {
+  const found = findClip(project, clipId);
+  if (!found || found.clip.locked) return project;
+  const keys = (found.clip.volumeKeys ?? []).filter((key) => key.id !== keyId);
+  return updateClip(project, clipId, { volumeKeys: keys });
 }
