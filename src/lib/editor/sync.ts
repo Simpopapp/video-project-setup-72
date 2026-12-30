@@ -1,25 +1,7 @@
+import { clipGainAt } from "./audio";
 import { getVideo, pauseAllVideos } from "./media";
 import { clamp } from "./time";
 import type { Project } from "./types";
-
-function volumeAt(
-  project: Project,
-  time: number,
-  clipVolume: number,
-  fadeIn: number,
-  fadeOut: number,
-  start: number,
-  duration: number,
-): number {
-  let gain = clipVolume;
-  if (fadeIn > 0 && time < start + fadeIn) gain *= clamp((time - start) / fadeIn, 0, 1);
-  if (fadeOut > 0) {
-    const tail = start + duration - time;
-    if (tail < fadeOut) gain *= clamp(tail / fadeOut, 0, 1);
-  }
-  void project;
-  return clamp(gain, 0, 1);
-}
 
 export function syncMedia(project: Project, time: number, playing: boolean, previewRate = 1): void {
   const active = new Set<string>();
@@ -34,15 +16,7 @@ export function syncMedia(project: Project, time: number, playing: boolean, prev
       active.add(clip.id);
       const expected = clip.inPoint + (time - clip.start) * clip.speed;
       const limit = Math.max(0, (Number.isFinite(element.duration) ? element.duration : 0) - 0.05);
-      const gain = volumeAt(
-        project,
-        time,
-        clip.volume,
-        clip.fadeIn,
-        clip.fadeOut,
-        clip.start,
-        clip.duration,
-      );
+      const gain = clipGainAt(clip, time);
       element.volume = gain;
       element.muted = track.muted || clip.muted || gain === 0;
 

@@ -12,12 +12,15 @@ Base: protótipo web cobre 25 itens, quase todos parciais; nada marcado como pro
 - [x] A11 copiar/colar + colar atributos · A18 separar áudio · A25 navegação por cortes · A26 loop de trecho, velocidade de prévia e só áudio · A31 travar/ocultar/silenciar por clipe · C01 velocidade 0,1x–10x · C11 repetir clipe N vezes
 - [x] D11 guias de zona segura na prévia · G20 SRT/VTT/TXT ida e volta com estilo preservado · G21 quebra de linha automática · L07 quadro PNG/JPG + capa · L16 zona segura na exportação · L17 tamanho e tempo estimados · L30 resumo antes de confirmar · M01 salvamento automático
 - [x] P09 pt-BR nativo · P10 nada sobe sem escolha explícita
-- [ ] A01, A03, A04, A05, A07, A08, A09, A10, A12, A28; B01, B02, B03, B04, B18, B28
+- [x] A01 ordem de camadas editável na timeline · A04 ímã lembrado com guia de encaixe · A07 aparo até a cabeça e passo de um quadro · A08 divisão por pontos marcados · A09 excluir com e sem ripple · A10 arrastar entre trilhas (inserir/sobrepor) · A12 desfazer nomeado e persistente entre telas · A28 miniaturas e forma de onda
+- [x] A05 zoom (pinça, roda e botões), ajustar tudo e minimapa — botões e ajustar-tudo verificados na prévia; pinça e minimapa (aparece acima de 30 s) não exercitados pela automação
+- [x] H02 fade por clipe e keyframes de volume com curvas (envelope desenhado no clipe)
+- [ ] A03; B01, B02, B03, B04, B18, B28
 - [ ] D10, D12, D15, D17; E01, E02, E07, E14; F01, F24
-- [ ] G01, G02; H01, H02, H10, H11, H22
+- [ ] G01, G02; H01, H10, H11, H22
 - [ ] L01, L02, L06, L13, L15, L18, L25
 - [ ] M03, M05, M07, M15, M16, M18; P01, P04, P05, P08, P11, P12
-- Gates F1: parcial — `tsc --noEmit` limpo · `vitest run` 55 testes verdes (17 novos em `editing.test.ts`) · lint sem erros · build verde · no preview: copiar→colar criou o segundo clipe, travar marcou o clipe e persistiu (`savedLocked: 1`), repetir 3× gerou 4 clipes em 0/3/6/9 s, guias de zona segura apareceram na prévia e na exportação. Faltam as metas de 98% de exportações e 99,5% de sessões sem travar em aparelhos reais.
+- Gates F1: parcial — `tsc --noEmit` limpo · `vitest run` 69 testes verdes (14 novos em `timeline.test.ts`) · `eslint` sem erros · `vite build` verde · no preview: mover a trilha de texto para cima mudou o quadro desenhado e a ordem salva; ímã desligado sobreviveu à troca de tela e o arrasto não encaixou; arrastar o clipe de vídeo o levou para a trilha nova; excluir sem ripple deixou o clipe seguinte em 1,05 s e com ripple em 0 s; dividir por pontos marcados dobrou os clipes (2→4); desfazer mostrou "Desfeito: …" e o histórico voltou após sair e reabrir o editor; clipe de vídeo exibiu miniaturas e o de áudio a forma de onda; ponto de volume criado na cabeça (valor 1, curva linear) com envelope no clipe; zoom 44→52→36 px/s e ajustar tudo em 55 px/s. Faltam as metas de 98% de exportações e 99,5% de sessões sem travar em aparelhos reais.
 
 ## F2 — Edição completa (111 itens)
 - [ ] A02, A06, A14, A15, A21, A22, A23, A24, A27, A29, A30; B06, B07, B08, B09, B11, B12, B13, B14, B19, B25, B26, B27; C02, C03, C05, C06, C09, C12
@@ -47,5 +50,5 @@ Base: protótipo web cobre 25 itens, quase todos parciais; nada marcado como pro
 - [ ] M12; N01, N02, N03, N04, N05, N06, N07, N08, N09, N10, N11, N12; O05, O15, O17, O19
 - Gates: pendente — demanda e margem por recurso
 
-> Próximo remix: F0 segue bloqueado apenas pela prova com dois vídeos reais (a automação do preview não envia arquivos). Em F1, continuar pelos itens de timeline ainda abertos (A01, A04, A05, A07, A08, A09, A10, A12, A28) e por B01/B03/B04 (alças na tela, recorte e proporções), depois E01/E02 (controles de cor completos) e H02 (keyframes de volume).
-> Já pronto e reutilizável: formas procedurais + 8 modos de mesclagem, perfil automático de aparelho, `wrapWords` (quebra de linha), `safe-zones.ts` (7 redes) e 55 testes de base.
+> Próximo remix: F0 segue bloqueado apenas pela prova com dois vídeos reais (a automação do preview envia mídia gerada no próprio navegador, mas não dois clipes reais do usuário). Em F1, continuar por B01/B03/B04 (alças na tela, recorte livre com trava de proporção e proporções 21:9/personalizada), depois E01/E02 (controles de cor completos) e A03 (régua com scrubbing).
+> Já pronto e reutilizável: formas procedurais + 8 modos de mesclagem, perfil automático de aparelho, `wrapWords` (quebra de linha), `safe-zones.ts` (7 redes), `audio.ts` (ganho com keyframes e curvas), `prefs.ts` (preferências lembradas da timeline), `media-visuals.ts` (miniaturas e forma de onda em fila), histórico nomeado com 120 passos em `use-editor.ts` e 69 testes.

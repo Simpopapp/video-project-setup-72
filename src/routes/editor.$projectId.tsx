@@ -40,9 +40,11 @@ import { detectDeviceProfile, type DeviceProfile } from "@/lib/editor/device";
 import { downloadBlob, exportFrameBlob } from "@/lib/editor/export";
 import { ensureMediaUrl, hasUrl, importMediaFile, registerMediaBlob } from "@/lib/editor/media";
 import { ASPECT_RATIOS, DEFAULT_TEXT } from "@/lib/editor/presets";
+import { useTimelinePrefs } from "@/lib/editor/prefs";
 import {
   MIN_CLIP,
   addClip,
+  addMarker,
   addShapeClip,
   applyClipStyle,
   applySilenceCuts,
@@ -54,9 +56,11 @@ import {
   duplicateClip,
   findClip,
   nextCutTime,
+  nudgeTrim,
   pasteClip,
   projectDuration,
   removeClip,
+  removeMarker,
   replaceCaptionTrack,
   splitClip,
   type ClipStyle,
@@ -118,6 +122,7 @@ function EditorPage() {
   const [styleClipboard, setStyleClipboard] = useState<ClipStyle | null>(null);
   const [safeZone, setSafeZone] = useState<SafeZoneId | null>(null);
   const [audioOnly, setAudioOnly] = useState(false);
+  const [prefs, updatePrefs] = useTimelinePrefs();
 
   useEffect(() => {
     setDevice(detectDeviceProfile());
@@ -126,6 +131,16 @@ function EditorPage() {
   const selected =
     project && selectedClipId ? (findClip(project, selectedClipId)?.clip ?? null) : null;
   const apply = editor.apply;
+
+  const undo = () => {
+    const label = editor.undo();
+    if (label) toast(`Desfeito: ${label}`);
+  };
+
+  const redo = () => {
+    const label = editor.redo();
+    if (label) toast(`Refeito: ${label}`);
+  };
 
   const copySelected = () => {
     if (!project || !selected) return;
@@ -142,7 +157,7 @@ function EditorPage() {
       toast.error("Não foi possível colar nesta trilha");
       return;
     }
-    apply(() => pasted.project);
+    apply(() => pasted.project, "Colar clipe");
     setSelectedClipId(pasted.clipId);
     toast.success("Clipe colado");
   };
@@ -155,13 +170,13 @@ function EditorPage() {
 
   const pasteSelectedStyle = () => {
     if (!selected || !styleClipboard) return;
-    apply((state) => applyClipStyle(state, selected.id, styleClipboard));
+    apply((state) => applyClipStyle(state, selected.id, styleClipboard), "Colar estilo");
     toast.success("Estilo colado no clipe");
   };
 
   const detachSelectedAudio = () => {
     if (!selected) return;
-    apply((state) => detachAudio(state, selected.id));
+    apply((state) => detachAudio(state, selected.id), "Separar áudio");
     toast.success("Áudio separado em trilha própria");
   };
 
@@ -240,52 +255,57 @@ function EditorPage() {
             duration: asset.kind === "image" ? 4 : Math.max(0.6, asset.duration),
             mediaId: asset.id,
             label: asset.name,
+            mediaDuration: asset.duration,
           }),
         );
       }
       return next;
-    });
+    }, "Importar mídia");
     setMediaVersion((value) => value + 1);
     toast.success(`${assets.length} arquivo${assets.length === 1 ? "" : "s"} na timeline`);
   };
 
   const addText = () => {
-    apply((state) =>
-      appendClip(state, "text", (start) =>
-        createClip({
-          kind: "text",
-          start: Math.max(start, 0),
-          duration: 3,
-          label: "Novo texto",
-          text: { ...DEFAULT_TEXT },
-        }),
-      ),
+    apply(
+      (state) =>
+        appendClip(state, "text", (start) =>
+          createClip({
+            kind: "text",
+            start: Math.max(start, 0),
+            duration: 3,
+            label: "Novo texto",
+            text: { ...DEFAULT_TEXT },
+          }),
+        ),
+      "Adicionar texto",
     );
   };
 
   const addCaption = () => {
-    apply((state) =>
-      appendClip(state, "text", (start) =>
-        createClip({
-          kind: "text",
-          start,
-          duration: 2.5,
-          label: "Nova legenda",
-          text: {
-            ...DEFAULT_TEXT,
-            content: "Nova legenda",
-            size: 5.5,
-            background: "#100d0a",
-            animation: "pop",
-          },
-        }),
-      ),
+    apply(
+      (state) =>
+        appendClip(state, "text", (start) =>
+          createClip({
+            kind: "text",
+            start,
+            duration: 2.5,
+            label: "Nova legenda",
+            text: {
+              ...DEFAULT_TEXT,
+              content: "Nova legenda",
+              size: 5.5,
+              background: "#100d0a",
+              animation: "pop",
+            },
+          }),
+        ),
+      "Adicionar legenda",
     );
   };
 
   const addShape = (kind: ShapeKind) => {
     const clip = createShapeClip(kind, time);
-    apply((state) => addShapeClip(state, clip));
+    apply((state) => addShapeClip(state, clip), "Adicionar forma");
     setSelectedClipId(clip.id);
   };
 
@@ -307,7 +327,26 @@ function EditorPage() {
         }
       }
       return next;
-    });
+    }, "Dividir clipe");
+  };
+
+  const toggleMarker = () => {
+    if (!project) return;
+    const near = project.markers.some((marker) => Math.abs(marker - time) < 0.05);
+    apply(
+      (state) => (near ? removeMarker(state, time) : addMarker(state, time)),
+      near ? "Remover marcador" : "Adicionar marcador",
+    );
+  };
+
+  const nudgeSelectedEdge = (frames: number) => {
+    if (!selected) return;
+    const end = selected.start + selected.duration;
+    const edge = Math.abs(time - selected.start) <= Math.abs(time - end) ? "start" : "end";
+    apply(
+      (state) => nudgeTrim(state, selected.id, edge, frames),
+      frames < 0 ? "Recuar um quadro" : "Avançar um quadro",
+    );
   };
 
   const exportSubtitles = (format: "srt" | "vtt" | "txt") => {
@@ -332,7 +371,7 @@ function EditorPage() {
       toast.error("Não encontrei blocos de legenda no arquivo");
       return;
     }
-    apply((state) => replaceCaptionTrack(state, cues));
+    apply((state) => replaceCaptionTrack(state, cues), "Importar legendas");
     toast.success(`${cues.length} legendas importadas`);
   };
 
@@ -351,7 +390,7 @@ function EditorPage() {
       toast("Nenhum silêncio detectado acima do limiar");
       return;
     }
-    apply((state) => applySilenceCuts(state, selected.id, ranges));
+    apply((state) => applySilenceCuts(state, selected.id, ranges), "Cortar silêncios");
     toast.success(`${ranges.length} trechos silenciosos cortados`);
   };
 
@@ -360,16 +399,19 @@ function EditorPage() {
     const id = uid("med");
     await putMedia(id, blob);
     registerMediaBlob(id, blob);
-    apply((state) =>
-      appendClip(state, "audio", (start) =>
-        createClip({
-          kind: "audio",
-          start,
-          duration: 8,
-          mediaId: id,
-          label: "Trilha sintetizada",
-        }),
-      ),
+    apply(
+      (state) =>
+        appendClip(state, "audio", (start) =>
+          createClip({
+            kind: "audio",
+            start,
+            duration: 8,
+            mediaId: id,
+            label: "Trilha sintetizada",
+            mediaDuration: 8,
+          }),
+        ),
+      "Adicionar trilha",
     );
     setMediaVersion((value) => value + 1);
     toast.success("Trilha gerada no navegador");
@@ -385,16 +427,19 @@ function EditorPage() {
     const id = uid("med");
     await putMedia(id, blob);
     registerMediaBlob(id, blob);
-    apply((state) =>
-      appendClip(state, "video", () =>
-        createClip({
-          kind: "image",
-          start: time,
-          duration: 2,
-          mediaId: id,
-          label: "Quadro congelado",
-        }),
-      ),
+    apply(
+      (state) =>
+        appendClip(state, "video", () =>
+          createClip({
+            kind: "image",
+            start: time,
+            duration: 2,
+            mediaId: id,
+            label: "Quadro congelado",
+            mediaDuration: 2,
+          }),
+        ),
+      "Congelar quadro",
     );
     setMediaVersion((value) => value + 1);
     toast.success("Quadro congelado por 2 s");
@@ -416,8 +461,8 @@ function EditorPage() {
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        if (event.shiftKey) editor.redo();
-        else editor.undo();
+        if (event.shiftKey) redo();
+        else undo();
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
@@ -454,7 +499,11 @@ function EditorPage() {
       if (event.key === "Delete" || event.key === "Backspace") {
         if (selected) {
           event.preventDefault();
-          apply((state) => removeClip(state, selected.id, !event.shiftKey));
+          const closeGap = event.shiftKey ? !prefs.ripple : prefs.ripple;
+          apply(
+            (state) => removeClip(state, selected.id, closeGap),
+            closeGap ? "Excluir clipe fechando o buraco" : "Excluir clipe mantendo o espaço",
+          );
           setSelectedClipId(null);
         }
         return;
@@ -467,8 +516,23 @@ function EditorPage() {
       if (event.key.toLowerCase() === "d") {
         if (selected) {
           event.preventDefault();
-          apply((state) => duplicateClip(state, selected.id));
+          apply((state) => duplicateClip(state, selected.id), "Duplicar clipe");
         }
+        return;
+      }
+      if (event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        toggleMarker();
+        return;
+      }
+      if (event.key === "[") {
+        event.preventDefault();
+        nudgeSelectedEdge(-1);
+        return;
+      }
+      if (event.key === "]") {
+        event.preventDefault();
+        nudgeSelectedEdge(1);
         return;
       }
       if (event.key === "ArrowRight") {
@@ -532,18 +596,20 @@ function EditorPage() {
           <Button
             size="icon"
             variant="ghost"
-            aria-label="Desfazer"
+            aria-label={editor.undoLabel ? `Desfazer ${editor.undoLabel}` : "Desfazer"}
+            title={editor.undoLabel ? `Desfazer: ${editor.undoLabel}` : "Desfazer"}
             disabled={!editor.canUndo}
-            onClick={editor.undo}
+            onClick={undo}
           >
             <Undo2 className="size-4" />
           </Button>
           <Button
             size="icon"
             variant="ghost"
-            aria-label="Refazer"
+            aria-label={editor.redoLabel ? `Refazer ${editor.redoLabel}` : "Refazer"}
+            title={editor.redoLabel ? `Refazer: ${editor.redoLabel}` : "Refazer"}
             disabled={!editor.canRedo}
-            onClick={editor.redo}
+            onClick={redo}
           >
             <Redo2 className="size-4" />
           </Button>
@@ -696,7 +762,10 @@ function EditorPage() {
               <Select
                 value={project.aspect}
                 onValueChange={(value) =>
-                  apply((state) => ({ ...state, aspect: value as Project["aspect"] }))
+                  apply(
+                    (state) => ({ ...state, aspect: value as Project["aspect"] }),
+                    "Mudar proporção",
+                  )
                 }
               >
                 <SelectTrigger
@@ -760,6 +829,8 @@ function EditorPage() {
             onCopy={copySelected}
             onPaste={pasteAtPlayhead}
             hasClipboard={Boolean(clipboard)}
+            prefs={prefs}
+            onPrefs={updatePrefs}
           />
         </div>
 
@@ -768,6 +839,7 @@ function EditorPage() {
             project={project}
             clip={selected}
             device={device}
+            time={time}
             onApply={apply}
             onAddText={addText}
             onAddCaption={addCaption}

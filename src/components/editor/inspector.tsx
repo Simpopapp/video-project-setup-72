@@ -12,6 +12,7 @@ import {
   Repeat,
   Scissors,
   Sparkles,
+  Trash2,
   Unlock,
   Upload,
   Volume2,
@@ -35,11 +36,14 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { VOLUME_CURVES, clipGainAt } from "@/lib/editor/audio";
 import { TIER_LABEL, qualityLabel, type DeviceProfile } from "@/lib/editor/device";
 import {
   detachAudio,
   loopClip,
+  removeVolumeKey,
   setClipSpeed,
+  setVolumeKey,
   updateClip,
   updateClipFilter,
 } from "@/lib/editor/project";
@@ -121,6 +125,7 @@ export function Inspector({
   project,
   clip,
   device,
+  time,
   onApply,
   onAddText,
   onAddCaption,
@@ -138,7 +143,8 @@ export function Inspector({
   project: Project;
   clip: Clip | null;
   device: DeviceProfile | null;
-  onApply: (updater: (project: Project) => Project) => void;
+  time: number;
+  onApply: (updater: (project: Project) => Project, label?: string) => void;
   onAddText: () => void;
   onAddCaption: () => void;
   onAddShape: (kind: ShapeKind) => void;
@@ -1063,6 +1069,111 @@ export function Inspector({
                 </div>
               ))}
             </div>
+
+            {clip && (clip.kind === "video" || clip.kind === "audio") ? (
+              <div className="space-y-2 rounded-xl border border-border/70 bg-surface/60 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">Curva de volume (keyframes)</span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="gap-1"
+                    title="Adicionar um ponto de volume na cabeça de reprodução"
+                    onClick={() =>
+                      onApply(
+                        (state) =>
+                          setVolumeKey(
+                            state,
+                            clip.id,
+                            clamp(time - clip.start, 0, clip.duration),
+                            clipGainAt(clip, time),
+                          ),
+                        "Adicionar ponto de volume",
+                      )
+                    }
+                  >
+                    <Plus className="size-3" /> Na cabeça
+                  </Button>
+                </div>
+                {clip.volumeKeys.length === 0 ? (
+                  <p className="text-[0.7rem] leading-relaxed text-muted-foreground">
+                    Sem pontos, o volume do clipe vale do início ao fim. Cada ponto tem um valor e
+                    uma curva até o próximo.
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {clip.volumeKeys.map((key) => (
+                      <li key={key.id} className="flex items-center gap-1.5">
+                        <span className="w-9 shrink-0 font-mono text-[0.6rem] text-muted-foreground">
+                          {key.time.toFixed(1)}s
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <Slider
+                            value={[key.value]}
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            aria-label={`Volume do ponto em ${key.time.toFixed(1)}s`}
+                            onValueChange={(next) => {
+                              const first = next[0];
+                              if (typeof first !== "number") return;
+                              onApply(
+                                (state) => setVolumeKey(state, clip.id, key.time, first, key.curve),
+                                "Ajustar ponto de volume",
+                              );
+                            }}
+                          />
+                        </div>
+                        <Select
+                          value={key.curve}
+                          onValueChange={(value) =>
+                            onApply(
+                              (state) =>
+                                setVolumeKey(
+                                  state,
+                                  clip.id,
+                                  key.time,
+                                  key.value,
+                                  value as typeof key.curve,
+                                ),
+                              "Mudar curva de volume",
+                            )
+                          }
+                        >
+                          <SelectTrigger
+                            className="h-7 w-[92px] font-mono text-[0.6rem]"
+                            aria-label={`Curva do ponto em ${key.time.toFixed(1)}s`}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {VOLUME_CURVES.map((curve) => (
+                              <SelectItem key={curve.id} value={curve.id}>
+                                {curve.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-7"
+                          aria-label={`Remover ponto de volume em ${key.time.toFixed(1)}s`}
+                          onClick={() =>
+                            onApply(
+                              (state) => removeVolumeKey(state, clip.id, key.id),
+                              "Remover ponto de volume",
+                            )
+                          }
+                        >
+                          <Trash2 className="size-3" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
           </TabsContent>
 
           <TabsContent value="projeto" className="mt-0 space-y-4">
