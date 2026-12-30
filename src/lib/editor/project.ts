@@ -866,12 +866,19 @@ export function moveClipToTrack(
     return project;
   }
   const moving: Clip = { ...found.clip };
-  const start = Math.max(0, desiredStart);
+  let start = Math.max(0, desiredStart);
   const stripped = project.tracks.map((track) => ({
     ...track,
     clips: track.clips.filter((clip) => clip.id !== clipId),
   }));
   if (mode === "insert") {
+    // Soltar no meio de um clipe do destino insere depois dele, sem sobrepor.
+    const covering = stripped
+      .find((track) => track.id === target.id)
+      ?.clips.find(
+        (clip) => clip.start < start - 1e-3 && clip.start + clip.duration > start + 1e-3,
+      );
+    if (covering) start = covering.start + covering.duration;
     const shift = moving.duration;
     moving.start = start;
     return touch({

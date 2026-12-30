@@ -126,6 +126,15 @@ describe("arrastar entre trilhas (A10)", () => {
     expect(original.start).toBeCloseTo(0, 5);
   });
 
+  it("inserir no meio de um clipe entra depois dele, sem sobrepor", () => {
+    const { project, videoTrackId, second } = scene();
+    const overlay = addTrack(project, "video");
+    const targetTrack = overlay.tracks[overlay.tracks.length - 1]!;
+    const away = moveClipToTrack(overlay, second.id, targetTrack.id, 0, "overwrite");
+    const moved = moveClipToTrack(away, second.id, videoTrackId, 1, "insert");
+    expect(moved.tracks[0]!.clips.map((clip) => clip.start)).toEqual([0, 4]);
+  });
+
   it("não aceita destino de outro tipo de trilha", () => {
     const { project, second } = scene();
     const audioTrack = project.tracks.find((track) => track.kind === "audio")!;

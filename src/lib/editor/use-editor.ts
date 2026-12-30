@@ -116,7 +116,7 @@ function reducer(state: HistoryState, action: Action): HistoryState {
       if (!previous || !state.present) return state;
       return {
         ...state,
-        present: previous.project,
+        present: { ...previous.project, updatedAt: Date.now() },
         past: state.past.slice(0, -1),
         future: [{ project: state.present, label: previous.label }, ...state.future].slice(
           0,
@@ -129,7 +129,7 @@ function reducer(state: HistoryState, action: Action): HistoryState {
       if (!next || !state.present) return state;
       return {
         ...state,
-        present: next.project,
+        present: { ...next.project, updatedAt: Date.now() },
         past: [...state.past, { project: state.present, label: next.label }].slice(-HISTORY_LIMIT),
         future: state.future.slice(1),
       };
@@ -137,6 +137,14 @@ function reducer(state: HistoryState, action: Action): HistoryState {
     default:
       return state;
   }
+}
+
+/**
+ * O histórico da sessão só vale se não estiver atrás do projeto salvo: outra aba
+ * pode ter gravado algo mais novo, e um projeto excluído não pode voltar.
+ */
+export function canRestoreHistory(saved: Project | null, present: Project | null): boolean {
+  return saved !== null && present !== null && present.updatedAt >= saved.updatedAt;
 }
 
 export function useEditor(projectId: string) {
@@ -153,17 +161,17 @@ export function useEditor(projectId: string) {
 
   useEffect(() => {
     const saved = getProject(projectId);
-    const history = readHistory(projectId);
-    const base = history.present ?? saved;
-    if (!base) {
+    if (!saved) {
       dispatch({ type: "load", project: null, past: [], future: [] });
       return;
     }
+    const history = readHistory(projectId);
+    const restore = canRestoreHistory(saved, history.present);
     dispatch({
       type: "load",
-      project: ensureTracks(base),
-      past: history.past,
-      future: history.future,
+      project: ensureTracks(restore && history.present ? history.present : saved),
+      past: restore ? history.past : [],
+      future: restore ? history.future : [],
     });
   }, [projectId]);
 
